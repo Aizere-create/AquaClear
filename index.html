@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AquaClear</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+<style>
+:root{--bg:#f4f8fb;--card:#fff;--text:#12303f;--muted:#5f7886;--line:#d7e3ea;--accent:#0b7fab}
+@media (prefers-color-scheme:dark){:root{--bg:#0e1a21;--card:#16262f;--text:#e6f1f6;--muted:#92abb8;--line:#27404c;--accent:#4cb8e0}}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
+header{padding:14px 18px;border-bottom:1px solid var(--line);background:var(--card)}
+header h1{margin:0;font-size:1.3rem;color:var(--accent)}
+header p{margin:2px 0 0;font-size:.85rem;color:var(--muted)}
+main{display:grid;grid-template-columns:1.3fr 1fr;gap:14px;padding:14px;max-width:1200px;margin:0 auto}
+@media(max-width:800px){main{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:14px}
+.card h2{margin:0 0 10px;font-size:1rem}
+#map{height:420px;border-radius:10px}
+button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:9px 14px;font-size:.9rem;cursor:pointer}
+button.alt{background:transparent;color:var(--accent);border:1px solid var(--accent)}
+button:disabled{opacity:.45;cursor:not-allowed}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+label{display:block;font-size:.8rem;color:var(--muted);margin:8px 0 3px}
+input,select,textarea{width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text);font:inherit}
+.big{font-size:2rem;font-weight:700}
+.pill{display:inline-block;padding:2px 10px;border-radius:999px;color:#fff;font-size:.8rem;background:#7a8c96}
+.muted{color:var(--muted);font-size:.8rem}
+.item{padding:6px 0;border-top:1px solid var(--line);font-size:.85rem}
+.del{background:transparent;color:#d64545;border:1px solid #d64545;padding:2px 8px;font-size:.75rem;margin-left:8px;border-radius:6px}
+.tag{display:inline-block;font-size:.7rem;padding:1px 7px;border-radius:999px;border:1px solid var(--accent);color:var(--accent);margin-left:6px}
+</style>
+</head>
+<body>
+<header>
+  <h1>AquaClear</h1>
+  <p>Community water-quality map. Measure, share, and compare water sources in your region.</p>
+</header>
+<main>
+  <section>
+    <div class="card"><div id="map"></div><p class="muted" id="posinfo">Waiting for location...</p></div>
+    <div class="card"><h2>Recent measurements</h2><div id="list"><p class="muted">Nothing yet.</p></div></div>
+  </section>
+  <section>
+    <div class="card">
+      <h2>1. Water source</h2>
+      <p class="muted" id="srcStatus">Waiting for your location...</p>
+      <label>Nearby water sources (found automatically)</label>
+      <select id="srcSelect"><option value="other">Other / not listed</option></select>
+      <label>Name (you can edit it)</label>
+      <input id="lake" placeholder="e.g. Lake Burabay, Astana pond">
+      <div class="row" style="margin-top:8px"><button id="btnScan" class="alt">Scan nearby again</button></div>
+      <p class="muted" id="coordInfo"></p>
+    </div>
+
+    <div class="card">
+      <h2>2. Measure turbidity</h2>
+      <div class="row"><button id="btnConnect">Connect sensor (Bluetooth)</button></div>
+      <p class="muted" id="status">Not connected</p>
+      <p class="muted" id="live">Live: -</p>
+      <p class="muted">Put only the probe tip in the water and hold it still, then press the button. The site records for 10 seconds and locks one steady value.</p>
+      <div class="row"><button id="btnMeasure" disabled>Start measurement (10 s)</button></div>
+      <p id="mstatus" class="muted"></p>
+      <div class="big" id="cl">-</div>
+      <span class="pill" id="lbl">no result</span>
+    </div>
+
+    <div class="card" id="submitPanel">
+      <h2>3. Submit</h2>
+      <label>Parameter</label>
+      <select id="param">
+        <option value="turbidity">Turbidity (clarity %)</option>
+        <option value="pH">pH</option>
+        <option value="conductivity">Conductivity (µS/cm)</option>
+      </select>
+      <label>Value</label>
+      <input id="value" type="number" step="any" placeholder="Filled by the measurement, or type it">
+      <label>Sensor / method</label>
+      <select id="sensor">
+        <option>TS-300B turbidity sensor</option>
+        <option>DIY LED + LDR</option>
+        <option>Test strip</option>
+        <option>Handheld meter</option>
+      </select>
+      <label>Note (optional)</label>
+      <textarea id="note" rows="2" placeholder="Weather, depth, color, smell..."></textarea>
+      <div class="row" style="margin-top:10px"><button id="btnSubmit">Submit to map</button></div>
+      <p class="muted" id="msg"></p>
+      <p class="muted">Readings show relative clarity only. They do not prove water is safe to drink.</p>
+    </div>
+  </section>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const CFG = {
+  SERVICE_UUID: '7a3f0001-5c1e-4b8a-9d2f-1e6a2b3c4d5e',
+  CHAR_UUID:    '7a3f0002-5c1e-4b8a-9d2f-1e6a2b3c4d5e',
+  SUPABASE_URL: 'https://nxuyzyjyzzcttfaatxzn.supabase.co',
+  SUPABASE_KEY: 'sb_publishable_RszK4laTdC2yS4bROVspPA_3pYkqv2U'
+};
+const STORE_KEY = 'aquaclear_records', MEASURE_SECONDS = 10, MAX_SPREAD = 12;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+let pos = { lat: 51.1694, lng: 71.4491, acc: null }, moved = false, firstFix = true;
+let cands = [], sel = null, auto = false;           // sel = chosen water source, or null for "other"
+let live = null, result = null, measuring = false, buf = [], connected = false, records = [];
+
+// ---------- MAP ----------
+const map = L.map('map').setView([pos.lat, pos.lng], 12);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
+const me = L.marker([pos.lat, pos.lng], { draggable: true }).addTo(map).bindPopup('Your position (drag to adjust)');
+const layer = L.layerGroup().addTo(map), candLayer = L.layerGroup().addTo(map);
+me.on('dragend', () => { const p = me.getLatLng(); pos.lat = p.lat; pos.lng = p.lng; pos.acc = null; moved = true; showPos(); scan(); });
+
+function showPos() {
+  $('posinfo').textContent = 'Your position: ' + pos.lat.toFixed(5) + ', ' + pos.lng.toFixed(5) + (pos.acc ? ' (accuracy about ' + Math.round(pos.acc) + ' m)' : '');
+}
+showPos();
+
+const dist = (a, b) => { const R = 6371000, r = Math.PI / 180, dLa = (b.lat - a.lat) * r, dLo = (b.lng - a.lng) * r;
+  const h = Math.sin(dLa / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLo / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); };
+
+if (navigator.geolocation) {
+  navigator.geolocation.watchPosition(p => {
+    pos.acc = p.coords.accuracy;
+    if (!moved) { pos.lat = p.coords.latitude; pos.lng = p.coords.longitude; me.setLatLng([pos.lat, pos.lng]); }
+    if (firstFix) { firstFix = false; map.setView([pos.lat, pos.lng], 15); scan(); }
+    showPos();
+  }, () => { $('srcStatus').textContent = 'Location unavailable. Drag the marker to your position, then the scan runs automatically.'; },
+  { enableHighAccuracy: true, maximumAge: 10000 });
+}
+
+// ---------- NEARBY WATER SOURCES (OpenStreetMap Overpass) ----------
+const OVERPASS = [
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter'
+];
+
+// Tries each public Overpass server in turn, so one busy server does not stop the search.
+async function overpass(q) {
+  for (const url of OVERPASS) {
+    try {
+      const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 15000);
+      const res = await fetch(url + '?data=' + encodeURIComponent(q), { signal: ctl.signal });
+      clearTimeout(timer);
+      if (!res.ok) continue;
+      return await res.json();
+    } catch (e) { /* busy or unreachable: try the next server */ }
+  }
+  throw new Error('all map servers are busy');
+}
+
+let scanId = 0;
+async function scan() {
+  const id = ++scanId;
+  $('srcStatus').textContent = 'Looking for water sources near you...';
+  for (const r of [400, 2500]) {
+    const a = `(around:${r},${pos.lat},${pos.lng})`;
+    const q = `[out:json][timeout:20];(nwr${a}["natural"="water"];nwr${a}["landuse"="reservoir"];nwr${a}["waterway"~"^(river|stream|canal)$"];);out center tags 60;`;
+    let j;
+    try { j = await overpass(q); }
+    catch (e) { if (id === scanId) $('srcStatus').textContent = 'Could not reach the map servers (' + e.message + '). Press "Scan nearby again" in a minute, or type the name manually.'; return; }
+    if (id !== scanId) return;   // a newer scan has started
+    let list = j.elements.map(e => {
+      const c = e.center || { lat: e.lat, lon: e.lon }, t = e.tags || {};
+      if (c.lat == null) return null;
+      return { ref: e.type + '/' + e.id, name: t.name || t['name:en'] || t['name:ru'] || null, type: t.waterway || t.water || 'water', lat: c.lat, lng: c.lon, d: dist(pos, { lat: c.lat, lng: c.lon }) };
+    }).filter(Boolean).sort((x, y) => (!!y.name - !!x.name) || x.d - y.d);
+    const seen = new Set();
+    list = list.filter(x => { if (!x.name) return true; if (seen.has(x.name)) return false; seen.add(x.name); return true; }).slice(0, 8);
+    if (list.length) { cands = list; fillSources(); choose(0, true); return; }
+  }
+  cands = []; fillSources(); choose('other', true);
+  $('srcStatus').textContent = 'No mapped water source found within 2.5 km. Type the name manually; your own position will be used.';
+}
+
+function fillSources() {
+  $('srcSelect').innerHTML = cands.map((c, i) => '<option value="' + i + '">' + esc((c.name || 'Unnamed ' + c.type) + ' (' + Math.round(c.d) + ' m)') + '</option>').join('') + '<option value="other">Other / not listed</option>';
+  candLayer.clearLayers();
+  cands.forEach((c, i) => L.circleMarker([c.lat, c.lng], { radius: 6, color: '#0b7fab', weight: 2, fillOpacity: .3 }).on('click', () => choose(i, false)).addTo(candLayer));
+}
+
+function choose(v, isAuto) {
+  auto = isAuto && v !== 'other';
+  sel = v === 'other' ? null : cands[v];
+  $('srcSelect').value = String(v);
+  $('lake').value = sel ? (sel.name || '') : '';
+  if (sel) {
+    $('srcStatus').textContent = (isAuto ? 'Automatically selected: ' : 'Selected: ') + (sel.name || 'unnamed water body') + '. Change it below if it is wrong.';
+    $('coordInfo').textContent = 'The map pin and saved coordinates will be the water source\'s: ' + sel.lat.toFixed(5) + ', ' + sel.lng.toFixed(5);
+    map.setView([sel.lat, sel.lng], 15);
+  } else {
+    $('coordInfo').textContent = 'Your own position will be used for the map pin.';
+  }
+}
+$('srcSelect').onchange = e => choose(e.target.value, false);
+$('btnScan').onclick = scan;
+
+// ---------- DEVICE + MEASUREMENT ----------
+function level(c) { return c >= 70 ? ['Good', '#2e9e5b'] : c >= 40 ? ['Moderate', '#e0a800'] : ['Poor', '#d64545']; }
+
+function onReading(mv, cl) {
+  live = { mv, cl };
+  $('live').textContent = 'Live: ' + cl + '% (' + mv + ' mV)' + (measuring ? ' - recording...' : '');
+  if (measuring) buf.push({ mv, cl });
+}
+
+const median = a => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+
+$('btnMeasure').onclick = () => {
+  if (measuring || !connected) return;
+  measuring = true; buf = []; result = null;
+  let t = MEASURE_SECONDS;
+  $('btnMeasure').disabled = true; $('cl').textContent = '...';
+  const tick = () => { $('mstatus').textContent = 'Keep the probe still in the water... ' + t + ' s'; };
+  tick();
+  const iv = setInterval(() => { t--; if (t > 0) return tick(); clearInterval(iv); finishMeasure(); }, 1000);
+};
+
+function finishMeasure() {
+  measuring = false; $('btnMeasure').disabled = !connected;
+  if (buf.length < 3) { $('mstatus').textContent = 'Too few readings (' + buf.length + '). Check the connection and measure again.'; $('cl').textContent = '-'; return; }
+  const cls = buf.map(b => b.cl), cl = Math.round(median(cls)), mv = Math.round(median(buf.map(b => b.mv)));
+  const spread = Math.max(...cls) - Math.min(...cls);
+  result = { cl, mv };
+  $('cl').textContent = cl + '% clarity';
+  const [t, col] = level(cl); $('lbl').textContent = t; $('lbl').style.background = col;
+  $('mstatus').textContent = spread > MAX_SPREAD
+    ? 'Result locked, but readings varied by ' + spread + ' points. Hold the probe still and measure again for a better value.'
+    : 'Result locked (' + buf.length + ' readings, median). You can submit it now.';
+  $('param').value = 'turbidity'; $('value').value = cl; $('sensor').value = 'TS-300B turbidity sensor';
+  $('submitPanel').scrollIntoView({ behavior: 'smooth' });
+}
+
+$('btnConnect').onclick = async () => {
+  if (!navigator.bluetooth) { $('status').textContent = 'Web Bluetooth is not supported here. Use Chrome on Android or desktop, over HTTPS.'; return; }
+  try {
+    $('status').textContent = 'Choose your AquaClear device...';
+    const dev = await navigator.bluetooth.requestDevice({ filters: [{ name: 'AquaClear' }], optionalServices: [CFG.SERVICE_UUID] });
+    dev.addEventListener('gattserverdisconnected', () => { connected = false; $('btnMeasure').disabled = true; $('status').textContent = 'Device disconnected.'; });
+    const server = await dev.gatt.connect();
+    const ch = await (await server.getPrimaryService(CFG.SERVICE_UUID)).getCharacteristic(CFG.CHAR_UUID);
+    ch.addEventListener('characteristicvaluechanged', e => {
+      const [mv, cl] = new TextDecoder().decode(e.target.value).split(',').map(Number);
+      if (!isNaN(mv) && !isNaN(cl)) onReading(mv, cl);
+    });
+    await ch.startNotifications();
+    connected = true; $('btnMeasure').disabled = false;
+    $('status').textContent = 'Connected to ' + (dev.name || 'AquaClear') + '.';
+  } catch (e) { $('status').textContent = 'Could not connect: ' + e.message; }
+};
+
+// ---------- ANONYMOUS IDENTITY (per browser, so people can delete only their own entries) ----------
+function getSecret() {
+  try { let s = localStorage.getItem('aquaclear_secret'); if (!s) { s = crypto.randomUUID() + crypto.randomUUID(); localStorage.setItem('aquaclear_secret', s); } return s; }
+  catch (e) { return 'session-' + Math.random(); }
+}
+const SECRET = getSecret();
+async function sha256hex(t) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join(''); }
+let MY_HASH = '';
+const hashReady = sha256hex(SECRET).then(h => { MY_HASH = h; render(); });
+// Only the hash is ever stored publicly; the secret stays in this browser.
+const mine = r => (r.owner_hash && r.owner_hash === MY_HASH) || (!CFG.SUPABASE_URL && !r.owner_hash);
+
+// ---------- STORAGE (shared Supabase database when configured, otherwise this browser only) ----------
+// New "sb_publishable_..." keys go only in the apikey header; old JWT-style anon keys (start with "eyJ") also use Authorization.
+const sbHeaders = () => { const h = { apikey: CFG.SUPABASE_KEY }; if (CFG.SUPABASE_KEY.startsWith('eyJ')) h.Authorization = 'Bearer ' + CFG.SUPABASE_KEY; return h; };
+const saveLocal = () => { try { localStorage.setItem(STORE_KEY, JSON.stringify(records.slice(0, 500))); } catch (e) {} };
+
+async function loadRecords() {
+  if (CFG.SUPABASE_URL) {
+    try {
+      const r = await fetch(CFG.SUPABASE_URL + '/rest/v1/measurements?select=*&order=created_at.desc&limit=500', { headers: sbHeaders() });
+      if (r.ok) { records = await r.json(); render(); return; }
+    } catch (e) {}
+  }
+  try { records = JSON.parse(localStorage.getItem(STORE_KEY) || '[]'); } catch (e) { records = []; }
+  records.forEach(r => { r.id = r.id || crypto.randomUUID(); });
+  render();
+}
+
+async function saveRecord(rec) {
+  if (CFG.SUPABASE_URL) {
+    const res = await fetch(CFG.SUPABASE_URL + '/rest/v1/measurements', {
+      method: 'POST', headers: { ...sbHeaders(), 'Content-Type': 'application/json', Prefer: 'return=minimal' }, body: JSON.stringify(rec)
+    });
+    if (!res.ok) throw new Error('the server said ' + res.status);
+  }
+  records.unshift(rec); saveLocal(); render();
+}
+
+async function delRec(id) {
+  const r = records.find(x => x.id === id);
+  if (!r || !confirm('Delete this measurement?')) return;
+  if (CFG.SUPABASE_URL) {
+    try {
+      const res = await fetch(CFG.SUPABASE_URL + '/rest/v1/rpc/delete_own_measurement', {
+        method: 'POST', headers: { ...sbHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ p_id: id, p_secret: SECRET })
+      });
+      if (!res.ok || (await res.json()) !== true) { alert('You can only delete measurements submitted from this browser.'); return; }
+    } catch (e) { alert('Could not delete: ' + e.message); return; }
+  }
+  records = records.filter(x => x.id !== id); saveLocal(); render();
+}
+window.delRec = delRec;
+$('list').onclick = e => { const b = e.target.closest('[data-del]'); if (b) delRec(b.dataset.del); };
+
+// ---------- SUBMIT ----------
+$('btnSubmit').onclick = async () => {
+  const lake = $('lake').value.trim(), val = parseFloat($('value').value), parameter = $('param').value;
+  if (!lake) { $('msg').textContent = 'Please enter the water source name.'; return; }
+  if (isNaN(val)) { $('msg').textContent = 'Please measure first or type a value.'; return; }
+  await hashReady;
+  const rec = {
+    id: crypto.randomUUID(), owner_hash: MY_HASH,
+    lake, parameter, value: val,
+    unit: parameter === 'turbidity' ? 'clarity %' : parameter === 'conductivity' ? 'uS/cm' : '',
+    sensor: $('sensor').value,
+    raw_mv: parameter === 'turbidity' && result ? result.mv : null,
+    lat: sel ? sel.lat : pos.lat, lng: sel ? sel.lng : pos.lng,
+    accuracy_m: sel ? null : (pos.acc ? Math.round(pos.acc) : null),
+    osm_ref: sel ? sel.ref : null, auto_selected: !!(sel && auto),
+    note: $('note').value.trim(), created_at: new Date().toISOString()
+  };
+  try {
+    await saveRecord(rec);
+    $('msg').textContent = 'Saved. Thank you for contributing!';
+    $('note').value = ''; $('value').value = ''; result = null; $('cl').textContent = '-'; $('lbl').textContent = 'no result'; $('lbl').style.background = '';
+    map.setView([rec.lat, rec.lng], 15);
+  } catch (e) { $('msg').textContent = 'Could not save to the shared map: ' + e.message; }
+};
+
+// ---------- RENDER (one map marker per water source, with its measurement history) ----------
+const keyOf = r => r.osm_ref || (String(r.lake).toLowerCase().trim() + '|' + Number(r.lat).toFixed(3) + ',' + Number(r.lng).toFixed(3));
+
+function render() {
+  layer.clearLayers();
+  const groups = {};
+  records.forEach(r => { const k = keyOf(r); (groups[k] = groups[k] || []).push(r); });
+  Object.values(groups).forEach(g => {
+    g.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+    const latest = g.find(r => r.parameter === 'turbidity'), col = latest ? level(latest.value)[1] : '#0b7fab';
+    const rows = g.slice(0, 8).map(r => '<div style="margin-top:5px">' + esc(r.parameter) + ' <b>' + esc(r.value) + '</b> ' + esc(r.unit) +
+      '<br><span style="font-size:.75rem;opacity:.75">' + esc(r.sensor) + ', ' + new Date(r.created_at).toLocaleDateString() +
+      (mine(r) ? ' &middot; <a href="#" onclick="delRec(\'' + esc(r.id) + '\');return false">delete</a>' : '') + '</span></div>').join('');
+    L.circleMarker([g[0].lat, g[0].lng], { radius: 10, color: '#fff', weight: 2, fillColor: col, fillOpacity: .95 })
+      .bindPopup('<b>' + esc(g[0].lake) + '</b>' + (g[0].auto_selected ? ' (auto-detected source)' : '') + '<br><span style="font-size:.75rem">' + g.length + ' measurement' + (g.length > 1 ? 's' : '') + '</span>' + rows).addTo(layer);
+  });
+  $('list').innerHTML = records.length ? records.slice(0, 12).map(r =>
+    '<div class="item"><b>' + esc(r.lake) + '</b>' + (r.auto_selected ? '<span class="tag">auto</span>' : '') + ': ' + esc(r.parameter) + ' ' + esc(r.value) + ' ' + esc(r.unit) +
+    (mine(r) ? '<button class="del" data-del="' + esc(r.id) + '">Delete</button>' : '') +
+    '<br><span class="muted">' + esc(r.sensor) + ', ' + new Date(r.created_at).toLocaleString() + '</span></div>').join('')
+    : '<p class="muted">Nothing yet.</p>';
+}
+
+loadRecords();
+if (CFG.SUPABASE_URL) setInterval(loadRecords, 60000);   // pick up other people's measurements
+</script>
+</body>
+</html>
