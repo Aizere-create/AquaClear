@@ -5,8 +5,14 @@ You can visit the website through: https://aizere-create.github.io/AquaClear/. Y
 # Hardware
 A hardware device that submits measurements to the website automatically over Bluetooth. Components are used: esp32, ts-300b, 2 x 10 kΩ resistors. You can check schematics here:
 [Schematic_AquaClear_2026-12-01 (1).pdf](https://github.com/user-attachments/files/35638757/Schematic_AquaClear_2026-12-01.1.pdf)
+
 Also, using breadboard:
 <img width="950" height="492" alt="image" src="https://github.com/user-attachments/assets/e362c702-5835-4920-be1e-b57c1dfca07e" />
+
+The last result:
+<img width="1177" height="1600" alt="image" src="https://github.com/user-attachments/assets/b334ae41-d32d-47d0-9a7d-64b115f91003" />
+<img width="1200" height="1600" alt="image" src="https://github.com/user-attachments/assets/ec9c6f51-b3f8-4e3c-8556-6c2e1562dff5" />
+
 Notice: microcontroller you use should have bluetooth connection feature in it.
 # Credits
 Sources that I used (thank you everyone, it helped me a lot!):
